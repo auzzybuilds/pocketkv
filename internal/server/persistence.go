@@ -96,6 +96,12 @@ func (a *aofWriter) Append(args []string) error {
 	return nil
 }
 
+func (a *aofWriter) Err() error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.lastErr
+}
+
 func (a *aofWriter) Sync() error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -350,8 +356,9 @@ func loadSnapshot(path string, target *store.Store) (int, error) {
 		pos += int(keyLen)
 		value := payload[pos : pos+int(valLen)]
 		pos += int(valLen)
-		target.Restore(key, value, expiresAt)
-		loaded++
+		if target.Restore(key, value, expiresAt) {
+			loaded++
+		}
 	}
 	if pos != len(payload) {
 		return 0, errors.New("snapshot has trailing bytes")
@@ -413,5 +420,12 @@ func truncateFile(path string, size int64) error {
 		_ = file.Close()
 		return err
 	}
-	return file.Close()
+	if err := file.Sync(); err != nil {
+		_ = file.Close()
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	return syncDirectory(filepath.Dir(path))
 }
