@@ -436,15 +436,16 @@ func (s *Store) SnapshotEntries() []Entry {
 }
 
 // Restore inserts an entry without checking Redis command semantics. It is
-// used when loading a snapshot. Expired entries are ignored.
-func (s *Store) Restore(key string, value []byte, expiresAt int64) {
+// used when loading a snapshot. Expired entries are ignored and report false.
+func (s *Store) Restore(key string, value []byte, expiresAt int64) bool {
 	if expiresAt != 0 && expiresAt <= s.NowMs() {
-		return
+		return false
 	}
 	sh := &s.shards[shardIndex(key)]
 	sh.mu.Lock()
 	sh.items[key] = entry{value: copyBytes(value), expiresAt: expiresAt}
 	sh.mu.Unlock()
+	return true
 }
 
 func (s *Store) Keys(pattern string) ([]string, error) {
