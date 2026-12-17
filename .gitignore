@@ -1,0 +1,7 @@
+# Local data and binaries
+/data/
+/pocketkv
+/pocketkv-bench
+*.test
+*.out
+coverage.out

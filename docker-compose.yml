@@ -1,0 +1,12 @@
+services:
+  pocketkv:
+    build: .
+    image: pocketkv:local
+    ports:
+      - "127.0.0.1:6380:6380"
+    volumes:
+      - pocketkv-data:/data
+    restart: unless-stopped
+
+volumes:
+  pocketkv-data:
