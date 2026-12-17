@@ -45,7 +45,7 @@ go run ./cmd/bench -addr 127.0.0.1:6380 -mode mixed -clients 10 -requests 10000 
 printf '*1\r\n$4\r\nPING\r\n' | nc 127.0.0.1 6380    # -> +PONG
 ```
 
-Docker and Compose (not run locally here; see Limits):
+Docker and Compose (not run locally here; CI builds the image and runs a container RESP smoke test):
 
 ```bash
 docker compose up --build
@@ -86,10 +86,10 @@ Key details:
   - `EXPIRE`/`PEXPIRE`/`EXPIREAT` log `PEXPIREAT` with the absolute time, or `DEL` if the time is already in the past and the key was removed.
   - `EXPIREAT` times and all TTL values are stored as absolute milliseconds. `SET` with an absolute expiry in the past is logged as written; replay stores an already-expired entry.
   - `PERSIST`, `DEL`, `MSET`, and `FLUSHDB` log themselves. Read commands are never logged.
-- **AOF replay.** On startup the file is read command by command. A clean end of file is fine. A partial command at the tail (the process died mid-write) is truncated back to the last complete command and the server logs `aof_truncated_tail`. Any other syntax error, unknown command, or error reply while applying a command stops startup with an error instead of silently loading a different dataset. Replay happens before the server starts listening and before the new AOF writer is opened, so replays do not re-log themselves.
-- **AOF failure policy (fail-stop).** Mutations change memory and then append one canonical command to the AOF before replying. If the append fails, or if the `everysec` background fsync recorded an error, the failing command returns `-MISCONF Errors writing to the append-only file`, the server logs `fatal_error`, and after flushing that error reply the server closes the listener and the failing connection. Every later command gets the same `MISCONF` error. `Serve` returns an error, so `cmd/pocketkv` logs it, closes remaining connections, and exits non-zero. The failed command's in-memory change is discarded with the process; restarting replays the AOF, which does not contain that command. If an `always` fsync failed after the bytes were fully written, restart can still apply that command: an I/O error leaves the outcome unknown to the client. There is no rollback.
+- **AOF replay.** On startup the file is read command by command. A clean end of file is fine. A partial command at the tail (the process died mid-write) is truncated back to the last complete command, the truncated file and its directory are fsynced, and the server logs `aof_truncated_tail`. Any other syntax error, unknown command, or error reply while applying a command stops startup with an error instead of silently loading a different dataset. Replay happens before the server starts listening and before the new AOF writer is opened, so replays do not re-log themselves.
+- **AOF failure policy (fail-stop).** Mutations change memory and then append one canonical command to the AOF before replying. If the append fails, or if the `everysec` background fsync recorded an error, the command returns `-MISCONF Errors writing to the append-only file`, the server logs `fatal_error`, and after flushing that error reply the server closes the listener and the failing connection. The recorded fsync error is checked before every command, including reads, so a failed background sync stops the server even when no new write arrives. Every later command gets the same `MISCONF` error. `Serve` returns an error, so `cmd/pocketkv` logs it, closes remaining connections, and exits non-zero. The failed command's in-memory change is discarded with the process; restarting replays the AOF, which does not contain that command. If an `always` fsync failed after the bytes were fully written, restart can still apply that command: an I/O error leaves the outcome unknown to the client. There is no rollback.
 - **AOF rewrite.** `REWRITEAOF` writes the current live entries to a temp file as `SET` and `PEXPIREAT` commands, fsyncs it, renames it over `appendonly.aof`, reopens it, and fsyncs the directory. Expired keys and history (overwritten values, deleted keys) are dropped. The exclusive server lock means no client writes can be lost or reordered during the swap.
-- **Snapshots.** `SAVE` writes `POCKETKV` magic, a format version, an entry count, and each entry as key length, value length, expiry, key bytes, value bytes. A CRC32 over everything before the checksum is appended. The file is written to `snapshot.bin.tmp`, fsynced, renamed, and the directory is fsynced. A snapshot whose calculated size would exceed 512 MiB is rejected before writing, leaving the previous snapshot in place. Loading verifies size, magic, version, checksum, bounds, and exact end of payload; a corrupt or oversized snapshot fails startup.
+- **Snapshots.** `SAVE` writes `POCKETKV` magic, a format version, an entry count, and each entry as key length, value length, expiry, key bytes, value bytes. A CRC32 over everything before the checksum is appended. The file is written to `snapshot.bin.tmp`, fsynced, renamed, and the directory is fsynced. A snapshot whose calculated size would exceed 512 MiB is rejected before writing, leaving the previous snapshot in place. Loading verifies size, magic, version, checksum, bounds, and exact end of payload; a corrupt or oversized snapshot fails startup. Loading counts only live entries.
 - **AOF and snapshot on startup.** When AOF is enabled and `appendonly.aof` has data, the AOF is the source of truth and the snapshot is ignored. This avoids resurrecting keys that were deleted before an AOF rewrite (the snapshot may still contain them). If the AOF is missing or empty, the snapshot is loaded and immediately written into a fresh AOF so the next restart is complete. With AOF disabled, only the snapshot is loaded. `SAVE` in AOF mode is therefore a backup copy, not the primary recovery path.
 
 Startup order when `-data-dir` is set and AOF is enabled:
@@ -140,25 +140,25 @@ $ go vet ./...            # no output
 $ go test -race -count=1 ./...
 ?    github.com/auzzybuilds/pocketkv/cmd/bench     [no test files]
 ?    github.com/auzzybuilds/pocketkv/cmd/pocketkv  [no test files]
-ok   github.com/auzzybuilds/pocketkv/internal/resp    1.041s
-ok   github.com/auzzybuilds/pocketkv/internal/server  1.345s
-ok   github.com/auzzybuilds/pocketkv/internal/store   1.770s
+ok   github.com/auzzybuilds/pocketkv/internal/resp    1.052s
+ok   github.com/auzzybuilds/pocketkv/internal/server  1.343s
+ok   github.com/auzzybuilds/pocketkv/internal/store   1.639s
 
 $ go test -count=1 ./...
-ok   github.com/auzzybuilds/pocketkv/internal/resp    0.014s
-ok   github.com/auzzybuilds/pocketkv/internal/server  0.254s
-ok   github.com/auzzybuilds/pocketkv/internal/store   0.127s
+ok   github.com/auzzybuilds/pocketkv/internal/resp    0.011s
+ok   github.com/auzzybuilds/pocketkv/internal/server  0.230s
+ok   github.com/auzzybuilds/pocketkv/internal/store   0.109s
 ```
 
-39 tests pass: 9 in `internal/resp`, 13 in `internal/store`, and 17 in `internal/server`. Race detector is enabled in the first run. What they cover:
+41 tests pass: 9 in `internal/resp`, 13 in `internal/store`, and 19 in `internal/server`. Race detector is enabled in the first run. What they cover:
 
 - **RESP:** RESP arrays, inline commands, binary-safe round trips, protocol errors, truncated input, rejection of a command whose bulk payload passes the 8 MiB total cap, nested reply limit, error newline sanitizing, and pipelined-buffer detection.
 - **Store:** set/get/delete, `NX`/`XX`/`GET`/`KEEPTTL`, copy-on-store, expiry with a fake clock, sweeper, TTL edge cases, `INCR`/`DECR` errors and overflow, multi-key shard locking, glob matching, key-cursor `SCAN` pagination and invalid cursors, cursor stability when keys before the cursor are deleted or added, snapshot copy and restore, flush, and concurrent access (race detector).
-- **Server over real TCP:** basic commands and arity errors, expiry commands, `KEYS`/`SCAN`/`INFO`, 50-command pipelining, a command split across two writes, binary values, inline commands, protocol error closes the connection, 20 concurrent clients issuing 4,000 pipelined commands, snapshot-only persistence across restart, AOF replay + delete + rewrite + restart with a stale snapshot, torn AOF tail repair, fresh AOF seeded from a snapshot after AOF loss, corrupt snapshot rejection, unknown AOF command rejection, canonical one-command AOF records for `SET` with `PXAT` and for `INCR`/`DECR`, AOF fail-stop with a simulated unwritable handle (the failing command gets `MISCONF`, the listener stops, and restart has only the persisted state), invalid `-appendfsync` rejection, `Serve` after `Close`, max-clients rejection, and shutdown closing open connections.
+- **Server over real TCP:** basic commands and arity errors, expiry commands, `KEYS`/`SCAN`/`INFO`, 50-command pipelining, a command split across two writes, binary values, inline commands, protocol error closes the connection, 20 concurrent clients issuing 4,000 pipelined commands, snapshot-only persistence across restart, AOF replay + delete + rewrite + restart with a stale snapshot, torn AOF tail repair, fresh AOF seeded from a snapshot after AOF loss, corrupt snapshot rejection, unknown AOF command rejection, canonical one-command AOF records for `SET` with `PXAT` and for `INCR`/`DECR`, AOF fail-stop with a simulated unwritable handle (the failing command gets `MISCONF`, the listener stops, and restart has only the persisted state), a recorded background fsync error failing the next read, snapshot load counting only live entries, invalid `-appendfsync` rejection, `Serve` after `Close`, max-clients rejection, and shutdown closing open connections.
 
 A manual smoke test also ran the built server twice with real files in a fresh directory: phase 1 checked commands, expiry, key-cursor `SCAN`, snapshot `SAVE` (4 entries), and `SIGTERM` shutdown; phase 2 started from the same data directory, logged `aof_loaded keys=4`, verified keys and remaining TTLs, ran `REWRITEAOF entries=4`, and saw `db0:keys=4,expires=2` in `INFO`. After the rewrite the AOF held 4 `SET` commands and 2 `PEXPIREAT` commands.
 
-GitHub Actions (`.github/workflows/ci.yml`) runs on every push: the `test` job checks formatting, runs `go vet`, `go test -race -count=1 ./...`, and `go build ./...`; the `docker` job builds the Docker image without pushing it.
+GitHub Actions (`.github/workflows/ci.yml`) runs on every push: the `test` job checks formatting, runs `go vet`, `go test -race -count=1 ./...`, and `go build ./...`; the `docker` job validates Compose, builds the Docker image, starts the container and checks a RESP `PING`/`SET`/`GET` round trip over TCP, then stops and removes the container. The image is not pushed.
 
 ## Benchmarks
 
@@ -168,9 +168,9 @@ All numbers below were measured on this machine: linux/amd64, 2 logical CPUs (Go
 
 | Benchmark | ns/op | B/op | allocs/op |
 | --- | ---: | ---: | ---: |
-| `BenchmarkStoreSetParallel` | 251.4 | 80 | 1 |
-| `BenchmarkStoreGetParallel` | 95.02 | 0 | 0 |
-| `BenchmarkStoreIncrParallel` | 152.7 | 18 | 2 |
+| `BenchmarkStoreSetParallel` | 234.4 | 80 | 1 |
+| `BenchmarkStoreGetParallel` | 56.72 | 0 | 0 |
+| `BenchmarkStoreIncrParallel` | 153.6 | 19 | 2 |
 
 These call the store directly from parallel goroutines with 1,024 keys, bypassing networking and persistence. Set allocates one copy of the value; get does not allocate.
 
@@ -180,8 +180,8 @@ One TCP connection, 100 commands pipelined per iteration, in-memory server (pers
 
 | Benchmark | Time per command | Throughput | Per 100-command batch |
 | --- | ---: | ---: | ---: |
-| `BenchmarkServerPipelinedSet` | 1,180 ns/cmd | 847,262 ops/s | 65,007 B/op, 1,300 allocs/op |
-| `BenchmarkServerPipelinedGet` | 839.5 ns/cmd | 1,191,191 ops/s | 25,202 B/op, 1,000 allocs/op |
+| `BenchmarkServerPipelinedSet` | 1,232 ns/cmd | 811,511 ops/s | 65,001 B/op, 1,300 allocs/op |
+| `BenchmarkServerPipelinedGet` | 904.4 ns/cmd | 1,105,692 ops/s | 25,202 B/op, 1,000 allocs/op |
 
 ### Concurrent load generator (`cmd/bench`) against a running server
 
@@ -189,12 +189,12 @@ The server ran the built binary with `-appendonly=true -appendfsync everysec`, 6
 
 | Mode | Pipeline | Operations | ops/s | p50 batch ms | p95 batch ms | p99 batch ms |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| get | 1 | 100,000 | 91,972 | 0.440 | 1.370 | 2.889 |
-| set | 1 | 100,000 | 64,847 | 0.662 | 1.848 | 3.405 |
-| mixed | 1 | 100,000 | 80,205 | 0.540 | 1.354 | 2.609 |
-| get | 100 | 300,000 | 986,820 | 3.794 | 12.576 | 18.875 |
-| set | 100 | 300,000 | 216,006 | 14.107 | 70.316 | 102.961 |
-| mixed | 100 | 300,000 | 360,386 | 10.045 | 37.089 | 52.879 |
+| get | 1 | 100,000 | 100,779 | 0.372 | 1.271 | 2.804 |
+| set | 1 | 100,000 | 74,827 | 0.555 | 1.623 | 2.837 |
+| mixed | 1 | 100,000 | 81,278 | 0.495 | 1.478 | 2.955 |
+| get | 100 | 300,000 | 936,506 | 4.068 | 12.872 | 20.236 |
+| set | 100 | 300,000 | 211,036 | 15.443 | 68.008 | 106.217 |
+| mixed | 100 | 300,000 | 327,522 | 7.900 | 50.114 | 73.758 |
 
 For pipeline 1, the batch is one command, so those latency columns are per-command. For pipeline 100, divide batch latency by 100 for a rough per-command wait; the throughput column already counts individual operations. SET is slower than GET because every SET goes through the single AOF writer and write mutex, including the `write` syscall to the AOF; GET only needs the in-memory shard read lock. The concurrent generator runs on the same 2 vCPU VM as the server, so client CPU also competes with server CPU.
 
@@ -213,6 +213,18 @@ go build -o pocketkv ./cmd/pocketkv && go build -o pocketkv-bench ./cmd/bench
 
 (When running the set benchmarks repeatedly, the AOF and key count grow; the numbers above came from a fresh data directory for the server run.)
 
+### Restart replay after 100,000 SETs
+
+A fresh data directory received 100,000 `SET` commands through `cmd/bench` (`-appendonly=true -appendfsync everysec`), producing an AOF of **10,724,500 bytes** and **700,000 lines**. The server was started three times and the time to the first `PING` reply was recorded after the `aof_loaded keys=100000` log line:
+
+| Run | Time to `PING` ready |
+| --- | ---: |
+| 1 | 115.2 ms |
+| 2 | 115.1 ms |
+| 3 | 112.2 ms |
+
+Median: **115.1 ms**. This is a local 100,000-key dataset, not a benchmark of very large AOFs.
+
 ## Limits
 
 These are real limits of this implementation, not a wish list:
@@ -221,7 +233,7 @@ These are real limits of this implementation, not a wish list:
 - **No authentication or TLS.** Anyone who can reach the TCP port can read and change all data. The default bind address is `127.0.0.1`; Docker maps the port to the host. Put it on a trusted network or firewall it.
 - **Single writer path.** All write commands across all connections are serialized by one `writeMu` so the AOF order matches memory order. This makes writes simple and correct, but write throughput does not scale with cores. `FLUSHDB` runs under that same lock.
 - **Admin commands block the server.** `SAVE` and `REWRITEAOF` hold an exclusive server lock for the whole operation. A large dataset or slow disk pauses reads and writes. AOF rewrite is not incremental and not forked like Redis `BGREWRITEAOF`. There is no automatic rewrite trigger; the AOF grows until `REWRITEAOF` is called manually.
-- **Startup replay is linear.** The whole AOF is parsed and applied before the server accepts clients. A long AOF means slower startup. There is no startup time measurement here with a huge AOF; the largest generated AOF after the benchmark runs was about 66 MB, and it was not used for a timed restart measurement.
+- **Startup replay is linear.** The whole AOF is parsed and applied before the server accepts clients. A long AOF means slower startup. The measured 100,000-key AOF (10.7 MB) took about 115 ms to load; startup time grows with the number and size of AOF records.
 - **AOF durability depends on fsync policy.** `everysec` can lose up to about one second of acknowledged writes if the machine loses power or crashes; `no` can lose more; `always` fsyncs each write but is slower (not benchmarked here). A process crash after a completed `write` usually leaves the data in the OS page cache; a machine crash may not. A torn command at the end of the AOF is truncated at startup, but corruption in the middle of the file stops startup.
 - **Snapshot and AOF interaction is simple, not Redis-like.** When AOF is enabled and non-empty, only the AOF is loaded; an existing snapshot is ignored. A snapshot is used when AOF is disabled or when the AOF is missing/empty. `SAVE` in AOF mode is a backup, not a way to switch recovery back to the snapshot. There is no background snapshotting, no copy-on-write, and no checksum on the AOF.
 - **Everything must fit in RAM.** There is no memory limit, eviction, or persistence offloading. There is no per-database limit. The RESP parser caps a single value at 5 MiB (`MaxBulk`), total bulk payload at 8 MiB per command (`MaxCommandBytes`), arguments at 1024, and accepted keys at 512 bytes. `SAVE` rejects a snapshot larger than 512 MiB, and `loadSnapshot` rejects one on startup.
@@ -230,8 +242,8 @@ These are real limits of this implementation, not a wish list:
 - **Expiration is approximate at the edges.** Expired keys are hidden on access and removed by the sweeper every 250ms, so memory for untouched expired keys can remain until the next sweep. `TTL` uses millisecond clocks and Redis-style rounding; a TTL just under 500ms can display `0`. `INCR`/`DECR` require canonical base-10 integers, so values like `01`, `+1`, `-0`, or values with whitespace are rejected.
 - **Protocol subset.** RESP2 only; no RESP3 types. Commands must be arrays of bulk strings or an inline command split on whitespace. Inline quoting and escapes are not implemented. On a protocol error the server replies with an error and closes that connection. Maximum line/multibulk sizes are bounded by the parser (`MaxArgs`, `MaxBulk`, 64 KiB read/write buffers).
 - **Pipelining and backpressure.** Handlers write replies to a 64 KiB buffered writer; there is no per-client output buffer limit, idle timeout, or slow-client eviction. A client that stops reading can hold a handler goroutine and its buffer until the connection closes. `-max-conns` limits concurrent connections, not per-connection memory.
-- **Tests are not exhaustive.** There is no Redis conformance test suite, no fuzzing in CI, no crash/power-loss injection, no real disk-full test, no long-running soak test, and no benchmark of `always` fsync, snapshots, or rewrites. `redis-cli` is not installed in this environment, so interoperability was checked with the raw RESP test client and `cmd/bench`, not `redis-cli`. The AOF failure test simulates an unwritable handle; it does not fill a disk.
-- **Docker was not run locally.** This environment has no Docker daemon, so `docker build` and `docker compose up` were not executed here. The CI workflow includes a Docker build job that builds the image on GitHub Actions; the image was not run as a container locally.
+- **Tests are not exhaustive.** There is no Redis conformance test suite, no fuzzing in CI, no crash/power-loss injection, no real disk-full test, no long-running soak test, and no benchmark of `always` fsync, snapshots, or rewrites. `redis-cli` is not installed in this environment, so interoperability was checked with the raw RESP test client and `cmd/bench`, not `redis-cli`. The AOF failure tests simulate an unwritable handle and a recorded background fsync error; they do not fill a disk.
+- **Docker runs in CI, not locally.** This environment has no Docker daemon, so `docker build` and `docker compose up` were not executed here. GitHub Actions builds the image and runs a container RESP smoke test; local verification used the Go binary and tests directly.
 - **Not deployed.** No live public URL exists. Local `go run`, built binary, and Dockerfile/Compose files are the run paths.
 
 ## Project layout
