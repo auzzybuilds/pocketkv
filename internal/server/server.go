@@ -368,6 +368,13 @@ func (s *Server) execute(args []string) (resp.Value, bool) {
 	if s.fatalError() != nil {
 		return resp.Err("MISCONF Errors writing to the append-only file"), false
 	}
+	if s.aof != nil {
+		// A background everysec fsync can fail while the server is idle.
+		// Surface it on the next command, including reads, and fail stop.
+		if err := s.aof.Err(); err != nil {
+			return s.aofFailure(err), false
+		}
+	}
 	cmd := strings.ToUpper(args[0])
 	switch cmd {
 	case "SAVE":
