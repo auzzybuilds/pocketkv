@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/auzzybuilds/pocketkv/internal/store"
+	"github.com/verkstaddev/pocketkv/internal/store"
 )
 
 func TestRecordedBackgroundFsyncErrorFailsNextCommand(t *testing.T) {

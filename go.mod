@@ -1,3 +1,3 @@
-module github.com/auzzybuilds/pocketkv
+module github.com/verkstaddev/pocketkv
 
 go 1.23

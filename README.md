@@ -1,6 +1,6 @@
 # PocketKV
 
-[![CI](https://github.com/auzzybuilds/pocketkv/actions/workflows/ci.yml/badge.svg)](https://github.com/auzzybuilds/pocketkv/actions/workflows/ci.yml)
+[![CI](https://github.com/verkstaddev/pocketkv/actions/workflows/ci.yml/badge.svg)](https://github.com/verkstaddev/pocketkv/actions/workflows/ci.yml)
 
 PocketKV is a small Redis-like key-value server written in Go with no third-party dependencies. It speaks RESP2 over TCP and supports string values, per-key expiration, multi-key reads/writes, an append-only file (AOF), CRC-checked binary snapshots, and AOF rewrites. It fails closed if the AOF cannot be written or synced. It is meant as a readable systems project, not a drop-in Redis replacement.
 
@@ -138,16 +138,16 @@ Environment for the numbers below: Go 1.23.6, linux/amd64, 2 vCPU shared VM. Com
 $ gofmt -l .              # no output (formatted)
 $ go vet ./...            # no output
 $ go test -race -count=1 ./...
-?    github.com/auzzybuilds/pocketkv/cmd/bench     [no test files]
-?    github.com/auzzybuilds/pocketkv/cmd/pocketkv  [no test files]
-ok   github.com/auzzybuilds/pocketkv/internal/resp    1.052s
-ok   github.com/auzzybuilds/pocketkv/internal/server  1.343s
-ok   github.com/auzzybuilds/pocketkv/internal/store   1.639s
+?    github.com/verkstaddev/pocketkv/cmd/bench     [no test files]
+?    github.com/verkstaddev/pocketkv/cmd/pocketkv  [no test files]
+ok   github.com/verkstaddev/pocketkv/internal/resp    1.052s
+ok   github.com/verkstaddev/pocketkv/internal/server  1.343s
+ok   github.com/verkstaddev/pocketkv/internal/store   1.639s
 
 $ go test -count=1 ./...
-ok   github.com/auzzybuilds/pocketkv/internal/resp    0.011s
-ok   github.com/auzzybuilds/pocketkv/internal/server  0.230s
-ok   github.com/auzzybuilds/pocketkv/internal/store   0.109s
+ok   github.com/verkstaddev/pocketkv/internal/resp    0.011s
+ok   github.com/verkstaddev/pocketkv/internal/server  0.230s
+ok   github.com/verkstaddev/pocketkv/internal/store   0.109s
 ```
 
 41 tests pass: 9 in `internal/resp`, 13 in `internal/store`, and 19 in `internal/server`. Race detector is enabled in the first run. What they cover:

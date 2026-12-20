@@ -19,8 +19,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/auzzybuilds/pocketkv/internal/resp"
-	"github.com/auzzybuilds/pocketkv/internal/store"
+	"github.com/verkstaddev/pocketkv/internal/resp"
+	"github.com/verkstaddev/pocketkv/internal/store"
 )
 
 const Version = "1.0.0"

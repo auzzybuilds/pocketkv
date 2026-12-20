@@ -8,7 +8,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/auzzybuilds/pocketkv/internal/server"
+	"github.com/verkstaddev/pocketkv/internal/server"
 )
 
 func main() {

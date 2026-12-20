@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/auzzybuilds/pocketkv/internal/resp"
+	"github.com/verkstaddev/pocketkv/internal/resp"
 )
 
 func benchBatch(batchSize int, value string) []byte {

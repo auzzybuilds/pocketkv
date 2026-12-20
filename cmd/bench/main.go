@@ -16,7 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/auzzybuilds/pocketkv/internal/resp"
+	"github.com/verkstaddev/pocketkv/internal/resp"
 )
 
 type result struct {

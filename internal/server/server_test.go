@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/auzzybuilds/pocketkv/internal/resp"
-	"github.com/auzzybuilds/pocketkv/internal/store"
+	"github.com/verkstaddev/pocketkv/internal/resp"
+	"github.com/verkstaddev/pocketkv/internal/store"
 )
 
 type testClient struct {
